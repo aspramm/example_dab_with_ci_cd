@@ -1,0 +1,4 @@
+pytest
+databricks-sdk
+databricks-dlt
+databricks-connect>=15.4,<15.5

@@ -1,0 +1,56 @@
+# This is a Databricks asset bundle definition for old_mutual_bundle.
+# See https://docs.databricks.com/dev-tools/bundles/index.html for documentation.
+bundle:
+  name: old_mutual_bundle
+  uuid: 994a1af6-ef1e-4250-b169-3fe08181bd3a
+
+include:
+  - resources/*.yml
+  - resources/*/*.yml
+
+artifacts:
+  python_artifact:
+    type: whl
+    build: uv build --wheel
+
+# Variable declarations. These variables are assigned in the dev/prod targets below.
+variables:
+  catalog:
+    description: The catalog to use
+  schema:
+    description: The schema to use
+
+targets:
+  dev:
+    # The default target uses 'mode: development' to create a development copy.
+    # - Deployed resources get prefixed with '[dev my_user_name]'
+    # - Any job schedules and triggers are paused by default.
+    # See also https://docs.databricks.com/dev-tools/bundles/deployment-modes.html.
+    mode: development
+    default: true
+    workspace:
+      host: https://e2-demo-field-eng.cloud.databricks.com
+      # Shared root_path ensures the CI service principal can write bundle state/lock
+      root_path: ~/.bundle/${bundle.name}/${bundle.target}
+    variables:
+      catalog: main
+      schema: ${workspace.current_user.short_name}
+  prod:
+    mode: production
+    workspace:
+      host: https://e2-demo-field-eng.cloud.databricks.com
+      # root_path resolves to the SP's home directory when deployed via CI/CD.
+      # A developer deploying manually with their own credentials lands in a
+      # different path and cannot overwrite this deployment.
+      root_path: ~/.bundle/${bundle.name}/${bundle.target}
+    variables:
+      catalog: main
+      schema: prod
+    # Ensures all jobs/pipelines run as the service principal, not the deploying user.
+    # TODO: replace <sp-client-id> with the Azure Service Principal application (client) ID
+    run_as:
+      service_principal_name: <sp-client-id>
+    permissions:
+      # TODO: replace <sp-client-id> with the Azure Service Principal application (client) ID
+      - service_principal_name: <sp-client-id>
+        level: CAN_MANAGE

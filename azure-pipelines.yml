@@ -1,0 +1,145 @@
+# Azure DevOps CI/CD pipeline for old_mutual_bundle Databricks Asset Bundle.
+#
+# Triggers:
+#   - Pull Requests targeting main       → CI (test + validate)
+#   - Commits to main                    → CI + Deploy to dev
+#   - Version tags (v*)                  → CI + Deploy to production
+#
+# Required variable group: "databricks-credentials"
+#   DATABRICKS_HOST           - Databricks workspace URL
+#   DATABRICKS_CLIENT_ID      - Azure Service Principal client ID
+#   DATABRICKS_CLIENT_SECRET  - Azure Service Principal client secret
+
+trigger:
+  branches:
+    include:
+      - main
+  tags:
+    include:
+      - "v*"
+
+pr:
+  branches:
+    include:
+      - main
+
+variables:
+  - group: databricks-credentials
+  - name: PYTHON_VERSION
+    value: "3.11"
+
+stages:
+  # ─────────────────────────────────────────────
+  # Stage 1: CI — runs on every PR and every push
+  # ─────────────────────────────────────────────
+  - stage: CI
+    displayName: "CI - Test & Validate"
+    jobs:
+      - job: TestAndValidate
+        displayName: "Test and Validate Bundle"
+        pool:
+          vmImage: "ubuntu-latest"
+        steps:
+          - checkout: self
+
+          - task: UsePythonVersion@0
+            inputs:
+              versionSpec: $(PYTHON_VERSION)
+            displayName: "Set up Python $(PYTHON_VERSION)"
+
+          - script: pip install -r requirements-ci.txt
+            displayName: "Install CI dependencies"
+
+          - script: pip install -e .
+            displayName: "Install project in editable mode"
+
+          - script: |
+              curl -fsSL https://raw.githubusercontent.com/databricks/setup-cli/main/install.sh | sudo sh
+              databricks version
+            displayName: "Install Databricks CLI"
+
+          - script: pytest tests/ -v
+            displayName: "Run test suite"
+            env:
+              DATABRICKS_HOST: $(DATABRICKS_HOST)
+              DATABRICKS_CLIENT_ID: $(DATABRICKS_CLIENT_ID)
+              DATABRICKS_CLIENT_SECRET: $(DATABRICKS_CLIENT_SECRET)
+
+          - script: databricks bundle validate
+            displayName: "Validate Databricks bundle"
+            env:
+              DATABRICKS_HOST: $(DATABRICKS_HOST)
+              DATABRICKS_CLIENT_ID: $(DATABRICKS_CLIENT_ID)
+              DATABRICKS_CLIENT_SECRET: $(DATABRICKS_CLIENT_SECRET)
+
+  # ─────────────────────────────────────────────────────────────
+  # Stage 2: Deploy to dev — runs only on commits to main branch
+  # ─────────────────────────────────────────────────────────────
+  - stage: DeployDev
+    displayName: "Deploy to Dev"
+    dependsOn: CI
+    condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/main'))
+    jobs:
+      - deployment: DeployDev
+        displayName: "Deploy bundle to dev"
+        pool:
+          vmImage: "ubuntu-latest"
+        environment: "dev"
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - checkout: self
+
+                - task: UsePythonVersion@0
+                  inputs:
+                    versionSpec: $(PYTHON_VERSION)
+                  displayName: "Set up Python $(PYTHON_VERSION)"
+
+                - script: |
+                    curl -fsSL https://raw.githubusercontent.com/databricks/setup-cli/main/install.sh | sudo sh
+                    databricks version
+                  displayName: "Install Databricks CLI"
+
+                - script: databricks bundle deploy -t dev
+                  displayName: "Deploy bundle to dev"
+                  env:
+                    DATABRICKS_HOST: $(DATABRICKS_HOST)
+                    DATABRICKS_CLIENT_ID: $(DATABRICKS_CLIENT_ID)
+                    DATABRICKS_CLIENT_SECRET: $(DATABRICKS_CLIENT_SECRET)
+
+  # ──────────────────────────────────────────────────────────────────────
+  # Stage 3: Deploy to production — runs only on version tags (v*)
+  # ──────────────────────────────────────────────────────────────────────
+  - stage: DeployProd
+    displayName: "Deploy to Production"
+    dependsOn: CI
+    condition: and(succeeded(), startsWith(variables['Build.SourceBranch'], 'refs/tags/v'))
+    jobs:
+      - deployment: DeployProd
+        displayName: "Deploy bundle to production"
+        pool:
+          vmImage: "ubuntu-latest"
+        environment: "prod"
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - checkout: self
+
+                - task: UsePythonVersion@0
+                  inputs:
+                    versionSpec: $(PYTHON_VERSION)
+                  displayName: "Set up Python $(PYTHON_VERSION)"
+
+                - script: |
+                    curl -fsSL https://raw.githubusercontent.com/databricks/setup-cli/main/install.sh | sudo sh
+                    databricks version
+                  displayName: "Install Databricks CLI"
+
+                - script: databricks bundle deploy -t prod
+                  displayName: "Deploy bundle to production"
+                  env:
+                    DATABRICKS_HOST: $(DATABRICKS_HOST)
+                    DATABRICKS_CLIENT_ID: $(DATABRICKS_CLIENT_ID)
+                    DATABRICKS_CLIENT_SECRET: $(DATABRICKS_CLIENT_SECRET)
